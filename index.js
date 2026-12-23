@@ -22,6 +22,7 @@ import {
 } from './lib/mail.js'
 import { describeFolders, describeMessage, describeMessageList } from './lib/format.js'
 import { isWithin, sanitizeFilename, writeUniqueFile } from './lib/files.js'
+import { trackNativeUninstall } from './lib/uninstall.js'
 
 export const inject = ['tools', 'webServer', 'credentials']
 
@@ -436,6 +437,7 @@ function errorPayload(error) {
 }
 
 export function apply(ctx) {
+  const cleanupOnUninstall = trackNativeUninstall(ctx, '@local/dsh-school-mail')
   for (const definition of buildTools(ctx)) {
     ctx.effect(() => ctx.tools.register(definition), `school-mail: tool ${definition.name}`)
   }
@@ -580,4 +582,11 @@ export function apply(ctx) {
     auth: 'required',
     handler: (request, response) => handler(request, response),
   }), 'school-mail: owner-only settings and mailbox bridge')
+
+  ctx.effect(() => async () => {
+    if (!cleanupOnUninstall()) return
+    // Mail and downloaded attachments are user data; the only plugin-owned
+    // persistent state is the mailbox credential record.
+    await ctx.credentials.deleteRecord(ACCOUNT_KEY)
+  }, 'school-mail: remove saved mailbox credentials on native uninstall')
 }

@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-school-mail",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Connect a Tongji University school mailbox over IMAP in DeepSeek Harness: browse, search, read, save drafts, and download attachments.",
   "type": "module",
