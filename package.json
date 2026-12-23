@@ -1,0 +1,60 @@
+{
+  "name": "@local/dsh-school-mail",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Connect a Tongji University school mailbox over IMAP in DeepSeek Harness: browse, search, read, save drafts, and download attachments.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  },
+  "license": "MIT",
+  "author": "1289641966-stack",
+  "homepage": "https://github.com/1289641966-stack/dsh-school-mail#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/1289641966-stack/dsh-school-mail.git"
+  },
+  "bugs": {
+    "url": "https://github.com/1289641966-stack/dsh-school-mail/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "tongji",
+    "imap",
+    "school-mail"
+  ]
+}

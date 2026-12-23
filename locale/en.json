@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Tongji University mail",
+    "description": "Connect to imap.tongji.edu.cn:993 over TLS to browse, search, and read your Tongji University mailbox in DSH, save drafts without sending, and download attachments. Open Tongji mail in the left sidebar, or go from Account menu → Settings → Tongji University mail. Generate a client-specific password in webmail, then enter your email address and that password and save. After connecting, the sidebar shows the inbox message list and a reading pane, with folder switching, current-folder search, and an unread filter. A Senders column merges the inbox and junk folder and groups messages by sender; when either folder has unread mail, an unread count appears beside Tongji mail in the sidebar. Opening the right sidebar from a conversation shows a Tongji mail card on the start page; it opens the mailbox in a compact right-sidebar view. HTTP(S) links in message bodies are clickable and open in the system default browser. Message bodies and attachment lists are also returned to the model as tool results in the current session; downloaded attachments are written to the current workspace. Sending email is not included."
+  }
+}

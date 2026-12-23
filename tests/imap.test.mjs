@@ -1,0 +1,159 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { FakeImapServer } from './fake-imap.mjs'
+import { ImapClient } from '../lib/imap.js'
+import { listMessages, readMessage, saveDraft, searchMessages } from '../lib/mail.js'
+import { describeMessage, describeMessageList } from '../lib/format.js'
+import { parseMessage } from '../lib/mime.js'
+
+function makeClient(server, password = 'secret') {
+  return new ImapClient({
+    host: '127.0.0.1',
+    port: server.port,
+    secure: false,
+    timeoutMs: 4000,
+  })
+}
+
+test('connects, reads special-use folders, searches, and fetches headers', async () => {
+  const server = await new FakeImapServer().start()
+  const client = makeClient(server, '密 码')
+  try {
+    await client.connect('student@tongji.edu.cn', '密 码')
+    assert.equal(client.hasCapability('LITERAL+'), true)
+    assert.equal(client.hasCapability('UIDPLUS'), true)
+    const login = server.commands.find(command => /^LOGIN/iu.test(command.text))
+    assert.ok(login)
+    assert.equal(login.literals[0]?.toString('utf8'), '密 码')
+
+    const boxes = await client.listMailboxes()
+    assert.deepEqual(boxes.map(box => box.name), ['INBOX', '草稿箱', 'Sent'])
+    assert.equal(boxes.find(box => box.name === '草稿箱').specialUse, 'drafts')
+    assert.equal(boxes.find(box => box.name === 'INBOX').specialUse, 'inbox')
+
+    const inbox = await client.openMailbox('INBOX')
+    assert.equal(inbox.exists, 2)
+    assert.deepEqual(await client.uidSearch([client.searchWord('UNSEEN')]), [10, 11])
+    const asciiSearch = server.commands.filter(command => /^UID SEARCH/iu.test(command.text)).at(-1)
+    assert.doesNotMatch(asciiSearch.fullText, /CHARSET/u)
+    const headers = await client.fetchHeaders([11, 10])
+    assert.equal(headers.length, 2)
+    assert.equal(headers[0].uid, 11)
+    assert.equal(headers[0].subject, '关于期末课程安排的通知')
+    assert.equal(headers[0].from, '教务处 <jwc@tongji.edu.cn>')
+    assert.deepEqual(headers[0].flags, [])
+    assert.equal(headers[1].uid, 10)
+    assert.deepEqual(headers[1].flags, ['\\Seen'])
+  } finally {
+    client.close()
+    await server.stop()
+  }
+})
+
+test('high-level list, search, and read operations produce readable text', async () => {
+  const server = await new FakeImapServer().start()
+  const client = makeClient(server)
+  try {
+    await client.connect('student@tongji.edu.cn', 'secret')
+
+    const listed = await listMessages(client, { limit: 1 })
+    assert.equal(listed.folderName, 'INBOX')
+    assert.equal(listed.total, 2)
+    assert.equal(listed.returned, 1)
+    assert.equal(listed.hasMore, true)
+    assert.equal(listed.messages[0].uid, 11)
+    const listText = describeMessageList(listed)
+    assert.match(listText, /UID 11/u)
+    assert.match(listText, /关于期末课程安排的通知/u)
+    assert.match(listText, /beforeUid=11/u)
+
+    const older = await listMessages(client, { limit: 5, beforeUid: 11 })
+    assert.equal(older.total, 1)
+    assert.equal(older.messages[0].uid, 10)
+    assert.equal(older.hasMore, false)
+
+    server.searchUids = [11]
+    const searched = await searchMessages(client, { query: '通知', subject: '期末', limit: 5 })
+    assert.equal(searched.total, 1)
+    assert.equal(searched.messages[0].uid, 11)
+    const searchCommand = server.commands.filter(command => /^UID SEARCH/iu.test(command.text)).at(-1)
+    assert.match(searchCommand.text, /CHARSET UTF-8/u)
+    assert.match(searchCommand.fullText, /SUBJECT /u)
+    assert.match(searchCommand.fullText, /TEXT /u)
+    assert.ok(searchCommand.literals.some(literal => literal.toString('utf8') === '通知'))
+
+    const message = await readMessage(client, { uid: 11, maxBodyChars: 500 })
+    assert.equal(message.uid, 11)
+    assert.equal(message.subject, '关于期末课程安排的通知')
+    assert.equal(message.from, '教务处 <jwc@tongji.edu.cn>')
+    assert.ok(message.body.includes('期末课程安排'))
+    assert.equal(message.truncated, false)
+    assert.equal(message.attachments.length, 0)
+    assert.equal(message.flags.length, 0)
+    const readText = describeMessage(message)
+    assert.match(readText, /状态：未读/u)
+    assert.match(readText, /正文：/u)
+  } finally {
+    client.close()
+    await server.stop()
+  }
+})
+
+test('saves a UTF-8 plain-text draft to the Drafts folder without sending', async () => {
+  const server = await new FakeImapServer().start()
+  const client = makeClient(server)
+  try {
+    await client.connect('student@tongji.edu.cn', 'secret')
+    const result = await saveDraft(client, {
+      fromEmail: 'student@tongji.edu.cn',
+      to: 'teacher@tongji.edu.cn',
+      cc: 'friend@tongji.edu.cn',
+      subject: '请教一个问题',
+      body: '老师您好：\n这是草稿正文。',
+    })
+    assert.equal(result.folderName, '草稿箱')
+    assert.equal(result.uid, 4321)
+    assert.equal(server.appended.length, 1)
+    assert.match(server.appended[0].text, /APPEND "&g0l6P3ux-" \(\\Draft\) INTERNALDATE/u)
+    const parsed = parseMessage(server.appended[0].raw)
+    assert.equal(parsed.subject, '请教一个问题')
+    assert.equal(parsed.to, 'teacher@tongji.edu.cn')
+    assert.equal(parsed.cc, 'friend@tongji.edu.cn')
+    assert.equal(parsed.text, '老师您好：\n这是草稿正文。')
+    assert.equal(parsed.attachments.length, 0)
+  } finally {
+    client.close()
+    await server.stop()
+  }
+})
+
+test('falls back to XLIST when LIST has no special-use flags', async () => {
+  const server = await new FakeImapServer({ useXLISTForSpecialUse: true }).start()
+  const client = makeClient(server)
+  try {
+    await client.connect('student@tongji.edu.cn', 'secret')
+    const boxes = await client.listMailboxes()
+    assert.equal(boxes.find(box => box.name === '草稿箱')?.specialUse, 'drafts')
+    assert.equal(boxes.find(box => box.name === 'Sent')?.specialUse, 'sent')
+    assert.ok(server.commands.some(command => /^XLIST /iu.test(command.text)))
+  } finally {
+    client.close()
+    await server.stop()
+  }
+})
+
+test('reports authentication failure with the client-password hint', async () => {
+  const server = await new FakeImapServer({ loginShouldFail: true }).start()
+  const client = makeClient(server)
+  let failure
+  try {
+    await client.connect('student@tongji.edu.cn', 'wrong')
+  } catch (error) {
+    failure = error
+  } finally {
+    client.close()
+    await server.stop()
+  }
+  assert.equal(failure?.code, 'IMAP_AUTH_FAILED')
+  assert.match(failure.message, /客户端专用密码/u)
+})
