@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { FakeImapServer } from './fake-imap.mjs'
 import { ImapClient } from '../lib/imap.js'
-import { listMessages, readMessage, saveDraft, searchMessages } from '../lib/mail.js'
+import { listMessages, markMessageRead, peekMessage, readMessage, saveDraft, searchMessages } from '../lib/mail.js'
 import { describeMessage, describeMessageList } from '../lib/format.js'
 import { parseMessage } from '../lib/mime.js'
 
@@ -81,6 +81,7 @@ test('high-level list, search, and read operations produce readable text', async
     assert.match(searchCommand.fullText, /SUBJECT /u)
     assert.match(searchCommand.fullText, /TEXT /u)
     assert.ok(searchCommand.literals.some(literal => literal.toString('utf8') === '通知'))
+    assert.deepEqual(server.messages[1].flags, [])
 
     const message = await readMessage(client, { uid: 11, maxBodyChars: 500 })
     assert.equal(message.uid, 11)
@@ -89,10 +90,61 @@ test('high-level list, search, and read operations produce readable text', async
     assert.ok(message.body.includes('期末课程安排'))
     assert.equal(message.truncated, false)
     assert.equal(message.attachments.length, 0)
-    assert.equal(message.flags.length, 0)
+    assert.equal(message.markedRead, true)
+    assert.ok(message.flags.includes('\\Seen'))
+    assert.ok(server.messages[1].flags.includes('\\Seen'))
     const readText = describeMessage(message)
-    assert.match(readText, /状态：未读/u)
+    assert.match(readText, /状态：已读/u)
     assert.match(readText, /正文：/u)
+  } finally {
+    client.close()
+    await server.stop()
+  }
+})
+
+test('successful read auto-marks one message once and preserves other flags', async () => {
+  const server = await new FakeImapServer().start()
+  const client = makeClient(server)
+  try {
+    await client.connect('student@tongji.edu.cn', 'secret')
+    server.messages[1].flags = ['\\Flagged']
+
+    const preview = await peekMessage(client, { uid: 11, maxBodyChars: 500 })
+    assert.equal(preview.markedRead, false)
+    assert.deepEqual(preview.flags, ['\\Flagged'])
+    assert.deepEqual(server.messages[1].flags, ['\\Flagged'])
+    assert.equal(server.commands.some(command => /^UID STORE /iu.test(command.text)), false)
+
+    const first = await readMessage(client, { uid: 11, maxBodyChars: 500 })
+    assert.equal(first.markedRead, true)
+    assert.ok(first.flags.includes('\\Seen'))
+    assert.ok(first.flags.includes('\\Flagged'))
+    assert.ok(server.messages[1].flags.includes('\\Seen'))
+    assert.ok(server.messages[1].flags.includes('\\Flagged'))
+    const select = server.commands.find(command => /^SELECT /iu.test(command.text))
+    assert.ok(select)
+    assert.equal(server.commands.filter(command => /^UID STORE /iu.test(command.text)).length, 1)
+
+    const second = await readMessage(client, { uid: 11, maxBodyChars: 500 })
+    assert.equal(second.markedRead, false)
+    assert.ok(second.flags.includes('\\Seen'))
+    assert.equal(server.commands.filter(command => /^UID STORE /iu.test(command.text)).length, 1)
+  } finally {
+    client.close()
+    await server.stop()
+  }
+})
+
+test('a failed read does not add the seen flag', async () => {
+  const server = await new FakeImapServer().start()
+  const client = makeClient(server)
+  try {
+    await client.connect('student@tongji.edu.cn', 'secret')
+    await assert.rejects(
+      readMessage(client, { uid: 999 }),
+      error => error.code === 'MAIL_MESSAGE_NOT_FOUND',
+    )
+    assert.equal(server.commands.some(command => /^UID STORE /iu.test(command.text)), false)
   } finally {
     client.close()
     await server.stop()
@@ -121,6 +173,50 @@ test('saves a UTF-8 plain-text draft to the Drafts folder without sending', asyn
     assert.equal(parsed.cc, 'friend@tongji.edu.cn')
     assert.equal(parsed.text, '老师您好：\n这是草稿正文。')
     assert.equal(parsed.attachments.length, 0)
+  } finally {
+    client.close()
+    await server.stop()
+  }
+})
+
+test('marks one message as read with UID STORE and preserves its other flags', async () => {
+  const server = await new FakeImapServer().start()
+  const client = makeClient(server)
+  try {
+    await client.connect('student@tongji.edu.cn', 'secret')
+    server.messages[1].flags = ['\\Flagged']
+    const result = await markMessageRead(client, { folder: 'INBOX', uid: 11 })
+    assert.equal(result.folderName, 'INBOX')
+    assert.equal(result.uid, 11)
+    assert.equal(result.changed, true)
+    assert.ok(result.flags.includes('\\Seen'))
+    assert.ok(result.flags.includes('\\Flagged'))
+    assert.ok(server.messages[1].flags.includes('\\Seen'))
+    assert.ok(server.messages[1].flags.includes('\\Flagged'))
+    assert.ok(server.commands.some(command => /^SELECT /iu.test(command.text)))
+    const store = server.commands.filter(command => /^UID STORE /iu.test(command.text))
+    assert.equal(store.length, 1)
+    assert.match(store[0].text, /^UID STORE 11 \+FLAGS\.SILENT \(\\Seen\)$/iu)
+
+    const again = await markMessageRead(client, { folder: 'INBOX', uid: 11 })
+    assert.equal(again.changed, false)
+    assert.equal(server.commands.filter(command => /^UID STORE /iu.test(command.text)).length, 1)
+  } finally {
+    client.close()
+    await server.stop()
+  }
+})
+
+test('marking a missing UID does not issue a STORE command', async () => {
+  const server = await new FakeImapServer().start()
+  const client = makeClient(server)
+  try {
+    await client.connect('student@tongji.edu.cn', 'secret')
+    await assert.rejects(
+      markMessageRead(client, { folder: 'INBOX', uid: 999 }),
+      error => error.code === 'MAIL_MESSAGE_NOT_FOUND',
+    )
+    assert.equal(server.commands.some(command => /^UID STORE /iu.test(command.text)), false)
   } finally {
     client.close()
     await server.stop()

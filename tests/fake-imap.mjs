@@ -188,6 +188,32 @@ export class FakeImapServer {
       this._write(socket, `* ${this.messages.length} EXISTS\r\n* OK [UIDVALIDITY 77] UIDs valid\r\n${tag} OK [READ-ONLY] EXAMINE completed\r\n`)
       return
     }
+    if (/^SELECT /iu.test(name)) {
+      this._write(socket, `* ${this.messages.length} EXISTS\r\n* OK [UIDVALIDITY 77] UIDs valid\r\n${tag} OK [READ-WRITE] SELECT completed\r\n`)
+      return
+    }
+    if (/^UID STORE /iu.test(name)) {
+      const match = /^UID STORE ([^ ]+) ([+-])FLAGS(?:\.SILENT)? \(([^)]*)\)\s*$/iu.exec(name)
+      if (!match) {
+        this._write(socket, `${tag} BAD Invalid store\r\n`)
+        return
+      }
+      const uids = expandUidSet(match[1])
+      const adding = match[2] === '+'
+      const flags = match[3].split(/\s+/u).filter(Boolean)
+      for (const message of this.messages) {
+        if (!uids.includes(message.uid)) continue
+        for (const flag of flags) {
+          if (adding) {
+            if (!message.flags.some(existing => existing.toLowerCase() === flag.toLowerCase())) message.flags.push(flag)
+          } else {
+            message.flags = message.flags.filter(existing => existing.toLowerCase() !== flag.toLowerCase())
+          }
+        }
+      }
+      this._write(socket, `${tag} OK STORE completed\r\n`)
+      return
+    }
     if (/^UID SEARCH /iu.test(name)) {
       this._write(socket, `* SEARCH ${this.searchUids.join(' ')}\r\n${tag} OK SEARCH completed\r\n`)
       return

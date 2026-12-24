@@ -113,3 +113,41 @@ test('linkifyBody turns only http(s) URLs into safe new-window links and keeps p
     assert.equal(link.props.title, 'openLinkInBrowser')
   }
 })
+
+test('auto-read response updates list and summary without a manual mark button', () => {
+  const { client, source } = loadClient()
+  const { applyAutoReadToMessages, applyAutoReadToSummary } = client.__test
+  const seenFlags = ['\\Flagged', '\\Seen']
+  const messages = [
+    { uid: 11, flags: [], subject: 'new' },
+    { uid: 10, flags: ['\\Seen'], subject: 'old' },
+  ]
+
+  const updated = applyAutoReadToMessages(messages, 'INBOX', 11, seenFlags, false)
+  assert.deepEqual(Array.from(updated[0].flags), seenFlags)
+  assert.equal(updated[1], messages[1])
+  assert.deepEqual(messages[0].flags, [])
+  assert.equal(applyAutoReadToMessages(messages, 'INBOX', 11, seenFlags, true).length, 1)
+
+  const summary = {
+    inbox: { name: 'INBOX', total: 2, unread: 1, truncated: false },
+    junk: { name: 'Junk E-mail', total: 1, unread: 1, truncated: false },
+    total: 3,
+    unread: 2,
+    messages: [
+      { uid: 11, folder: 'INBOX', flags: [] },
+      { uid: 7, folder: 'Junk E-mail', flags: [] },
+    ],
+  }
+  const updatedSummary = applyAutoReadToSummary(summary, 'INBOX', 11, seenFlags)
+  assert.equal(updatedSummary.inbox.unread, 0)
+  assert.equal(updatedSummary.junk.unread, 1)
+  assert.equal(updatedSummary.unread, 1)
+  assert.deepEqual(Array.from(updatedSummary.messages[0].flags), seenFlags)
+  assert.equal(summary.inbox.unread, 1)
+
+  assert.equal(source.includes("requestApi('/mark-read'"), false)
+  assert.equal(source.includes('markCurrentRead'), false)
+  assert.match(source, /opened\.markedRead/)
+  assert.match(source, /t\('autoReadHint'\)/)
+})

@@ -63,6 +63,7 @@ window.__ModuleLoader__.load({
         statusLabel: '状态',
         statusUnread: '未读',
         statusRead: '已读',
+        autoReadHint: '打开未读邮件会自动标为已读，并同步到邮箱服务器。',
         attachmentsLabel: '附件',
         attachmentsHint: '可以回到对话，让助手把附件下载到工作区。',
         bodyTruncated: '正文过长，已截断。可以回到对话让助手读取更多。',
@@ -104,7 +105,7 @@ window.__ModuleLoader__.load({
         guide3: '把邮箱地址和专用密码填入上面的「邮箱账号」表单，点击「保存并测试连接」。',
         guide4: '保存成功后回到对话，例如说「帮我看看学校邮箱里最近的邮件」。',
         openWebmail: 'mail.tongji.edu.cn',
-        privacyNote: '专用密码保存在本机 DSH 凭据库中，不会显示在对话或会话记录里。本插件只通过 TLS 连接 imap.tongji.edu.cn:993，可读取、搜索、保存草稿和下载附件，不包含发送邮件功能。',
+        privacyNote: '专用密码保存在本机 DSH 凭据库中，不会显示在对话或会话记录里。本插件只通过 TLS 连接 imap.tongji.edu.cn:993，可搜索、阅读、标记已读、保存草稿和下载附件，不包含发送邮件功能。',
         needEmail: '请输入有效的同济大学邮箱地址（例如 name@tongji.edu.cn）。',
         needPassword: '请输入网页邮箱生成的客户端专用密码。',
         errorUnknown: '操作失败，请稍后重试。',
@@ -187,6 +188,7 @@ window.__ModuleLoader__.load({
         statusLabel: 'Status',
         statusUnread: 'Unread',
         statusRead: 'Read',
+        autoReadHint: 'Opening an unread message marks it as read on the mail server.',
         attachmentsLabel: 'Attachments',
         attachmentsHint: 'Return to chat and ask the assistant to download an attachment to the workspace.',
         bodyTruncated: 'The body was truncated. Return to chat and ask the assistant to read more.',
@@ -228,7 +230,7 @@ window.__ModuleLoader__.load({
         guide3: 'Enter the email address and the dedicated password in the Mailbox account form above, then choose Save and test connection.',
         guide4: 'After it is saved, return to the chat and ask, for example, “Show me the latest messages in my school mailbox.”',
         openWebmail: 'mail.tongji.edu.cn',
-        privacyNote: 'The dedicated password is kept in the local DSH credential store and is not shown in chats or session logs. The plugin connects only to imap.tongji.edu.cn:993 over TLS. It can browse, search, save drafts, and download attachments; it cannot send email.',
+        privacyNote: 'The dedicated password is kept in the local DSH credential store and is not shown in chats or session logs. The plugin connects only to imap.tongji.edu.cn:993 over TLS. It can search and read mail, mark messages as read, save drafts, and download attachments; it cannot send email.',
         needEmail: 'Enter a valid Tongji email address (for example name@tongji.edu.cn).',
         needPassword: 'Enter the client-specific password generated in webmail.',
         errorUnknown: 'The operation failed. Please try again.',
@@ -493,6 +495,39 @@ window.__ModuleLoader__.load({
 
     function isMessageUnread(message) {
       return !(message.flags || []).some(flag => String(flag).toLowerCase() === '\\seen')
+    }
+
+    function flagsWithSeen(flags) {
+      const list = Array.isArray(flags) ? flags : []
+      return list.some(flag => String(flag).toLowerCase() === '\\seen') ? list : [...list, '\\Seen']
+    }
+
+    function applyAutoReadToMessages(messages, folderName, uid, flags, removeFromUnreadList) {
+      return messages.reduce((next, item) => {
+        const itemFolder = item.folder || folderName
+        if (item.uid === uid && itemFolder === folderName) {
+          if (!removeFromUnreadList) next.push({ ...item, flags })
+        } else {
+          next.push(item)
+        }
+        return next
+      }, [])
+    }
+
+    function applyAutoReadToSummary(previous, folderName, uid, flags) {
+      if (!previous) return previous
+      const inInbox = previous.inbox && previous.inbox.name === folderName
+      const inJunk = previous.junk && previous.junk.name === folderName
+      if (!inInbox && !inJunk) return previous
+      const decrement = value => Math.max(0, (value || 0) - 1)
+      return {
+        ...previous,
+        inbox: inInbox ? { ...previous.inbox, unread: decrement(previous.inbox.unread) } : previous.inbox,
+        junk: inJunk ? { ...previous.junk, unread: decrement(previous.junk.unread) } : previous.junk,
+        unread: decrement(previous.unread),
+        messages: (previous.messages || []).map(item =>
+          item.folder === folderName && item.uid === uid ? { ...item, flags } : item),
+      }
     }
 
     function formatFileSize(bytes) {
@@ -868,7 +903,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function openMessage(folderName, uid) {
+      async function openMessage(folderName, uid, removeFromUnreadList = false) {
         const seq = ++messageSeq.current
         setSelectedUid(uid)
         setSelectedFolder(folderName)
@@ -880,14 +915,32 @@ window.__ModuleLoader__.load({
             method: 'POST',
             body: JSON.stringify({ folder: folderName, uid, maxBodyChars: 30000 }),
           })
-          if (seq !== messageSeq.current) return
-          setMessage(data.message)
+          const opened = data.message
+          if (seq !== messageSeq.current) {
+            if (mounted.current && opened && opened.markedRead) {
+              window.dispatchEvent(new Event('school-mail-unread-refresh'))
+              void loadSummary()
+            }
+            return
+          }
+          setMessage(opened)
+          if (opened && opened.markedRead) applyAutoRead(folderName, uid, opened.flags, removeFromUnreadList)
         } catch (error) {
           if (seq !== messageSeq.current) return
           setMessageError(error)
         } finally {
           if (seq === messageSeq.current) setMessageLoading(false)
         }
+      }
+
+      function applyAutoRead(folderName, uid, resultFlags, removeFromUnreadList) {
+        if (!mounted.current) return
+        const flags = flagsWithSeen(resultFlags)
+        setMessages(previous => applyAutoReadToMessages(previous, folderName, uid, flags, removeFromUnreadList))
+        if (removeFromUnreadList) setTotal(previous => Math.max(0, previous - 1))
+        setSummary(previous => applyAutoReadToSummary(previous, folderName, uid, flags))
+        window.dispatchEvent(new Event('school-mail-unread-refresh'))
+        void loadSummary()
       }
 
       async function loadMailbox(folderName, query, unread, append = false) {
@@ -941,7 +994,9 @@ window.__ModuleLoader__.load({
             setMessages(result.messages || [])
             setTotal(result.total ?? 0)
             setHasMore(Boolean(result.hasMore))
-            if (!compact && result.messages && result.messages.length > 0) void openMessage(folderName, result.messages[0].uid)
+            if (!compact && result.messages && result.messages.length > 0) {
+              void openMessage(folderName, result.messages[0].uid, unread)
+            }
           }
         } catch (error) {
           if (seq !== listSeq.current) return
@@ -1044,7 +1099,7 @@ window.__ModuleLoader__.load({
         setListError(null)
         const selected = key ? (senderGroups.find(group => group.key === key)?.messages ?? []) : summaryMessages
         if (selected.length > 0) {
-          void openMessage(selected[0].folder, selected[0].uid)
+          void openMessage(selected[0].folder, selected[0].uid, false)
         } else {
           messageSeq.current += 1
           setSelectedUid(null)
@@ -1176,7 +1231,7 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   className: 'tjmail-message' + (current ? ' is-active' : '') + (unread ? ' is-unread' : ''),
                   'aria-current': current ? 'true' : undefined,
-                  onClick: () => { if (!current) void openMessage(itemFolder, item.uid) },
+                  onClick: () => { if (!current) void openMessage(itemFolder, item.uid, !summaryMode && unreadOnly) },
                 },
                   h('span', { className: 'tjmail-message-top' },
                     unread ? h('span', { className: 'tjmail-unread-badge' }, t('statusUnread')) : null,
@@ -1203,7 +1258,7 @@ window.__ModuleLoader__.load({
       } else if (messageError) {
         readerContent = h(React.Fragment, null,
           h('div', { className: 'tjmail-notice tjmail-notice-error', role: 'alert' }, errorText(messageError)),
-          h('button', { type: 'button', className: 'tjmail-button', onClick: () => { if (selectedFolder) void openMessage(selectedFolder, selectedUid) } }, t('retry')),
+          h('button', { type: 'button', className: 'tjmail-button', onClick: () => { if (selectedFolder) void openMessage(selectedFolder, selectedUid, !summaryMode && unreadOnly) } }, t('retry')),
         )
       } else if (!message) {
         readerContent = h('p', { className: 'tjmail-empty' }, t('chooseMessage'))
@@ -1220,6 +1275,7 @@ window.__ModuleLoader__.load({
             h('div', null, h('span', null, t('dateLabel') + sep), h('span', null, (message.date || '—') + (lang === 'zh' ? '（北京时间）' : ''))),
             h('div', null, h('span', null, t('statusLabel') + sep), h('span', null, unread ? t('statusUnread') : t('statusRead'))),
           ),
+          h('p', { className: 'tjmail-reader-note' }, t('autoReadHint')),
           h('div', { className: 'tjmail-body' }, message.body && message.body.trim() ? linkifyBody(message.body, t) : t('emptyBody')),
           message.truncated ? h('p', { className: 'tjmail-reader-note' }, t('bodyTruncated')) : null,
           attachments.length > 0
@@ -1375,7 +1431,7 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['slots', 'locale', 'sidebarRightTabs'],
-      __test: { linkifyBody },
+      __test: { linkifyBody, applyAutoReadToMessages, applyAutoReadToSummary },
       apply(ctx) {
         ctx.effect(() => {
           const stopZh = ctx.locale.register(NS, 'zh', STRINGS.zh)

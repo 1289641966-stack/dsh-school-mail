@@ -198,6 +198,7 @@ test('mailbox API serves folders, list, search, and sanitized message reads', as
     assert.equal(search.status, 200)
     assert.equal(search.json.result.total, 1)
     assert.equal(search.json.result.messages[0].uid, 11)
+    assert.deepEqual(server.messages[1].flags, [])
 
     const read = await callRoute(capturedRoute, 'POST', '/api/school-mail/read', {
       folder: 'INBOX', uid: 11, maxBodyChars: 500,
@@ -211,6 +212,18 @@ test('mailbox API serves folders, list, search, and sanitized message reads', as
     })
     assert.equal(Object.prototype.hasOwnProperty.call(read.json.message.attachments[0], 'content'), false)
     assert.equal(read.body.includes('UERGREFUQQ'), false)
+    assert.equal(read.json.message.markedRead, true)
+    assert.ok(read.json.message.flags.includes('\\Seen'))
+    assert.ok(server.messages[1].flags.includes('\\Seen'))
+
+    const storesAfterFirstRead = server.commands.filter(command => /^UID STORE /iu.test(command.text)).length
+    assert.equal(storesAfterFirstRead, 1)
+    const readAgain = await callRoute(capturedRoute, 'POST', '/api/school-mail/read', {
+      folder: 'INBOX', uid: 11, maxBodyChars: 500,
+    })
+    assert.equal(readAgain.status, 200)
+    assert.equal(readAgain.json.message.markedRead, false)
+    assert.equal(server.commands.filter(command => /^UID STORE /iu.test(command.text)).length, storesAfterFirstRead)
 
     const invalid = await callRoute(capturedRoute, 'POST', '/api/school-mail/list', { folder: 'INBOX', limit: 999 })
     assert.equal(invalid.status, 400)

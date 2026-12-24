@@ -1,6 +1,6 @@
 # 同济大学邮箱
 
-DeepSeek Harness（DSH）插件：通过 IMAP + TLS 连接同济大学学校邮箱，在对话中检索和阅读邮件、保存邮件草稿、下载附件。
+DeepSeek Harness（DSH）插件：通过 IMAP + TLS 连接同济大学学校邮箱，在对话中检索和阅读邮件、标记已读、保存邮件草稿、下载附件。
 
 ## 安装
 
@@ -30,7 +30,7 @@ DeepSeek Harness（DSH）插件：通过 IMAP + TLS 连接同济大学学校邮�
 
 邮件正文中的 `http://` / `https://` 链接（包括 HTML 邮件里的 `<a href>` 链接目标）会显示为可点击的链接；点击后通过 DSH 桌面窗口的外部链接处理交给系统默认浏览器打开，不会在当前 DSH 窗口内导航。`javascript:` 等非 HTTP(S) 链接不会生成可点击目标。
 
-侧边栏目前提供阅读、搜索和附件清单；附件下载仍可在对话里让助手保存到当前工作区。界面使用只读方式读取邮件，不会把邮件标为已读。
+在界面中打开未读邮件，或在对话中用 `school_mail_read` 成功读取正文后，插件会自动通过 `SELECT` 和 `UID STORE +FLAGS.SILENT (\Seen)` 把已读状态保存到邮箱服务器，并同步到网页邮箱和其他邮件客户端。阅读区会显示「已读」，邮件列表、发件人汇总和侧边栏未读数量会随之刷新；在「只看未读」中打开邮件后，它会从该列表中移出。只列出邮件、搜索、切换未读筛选或下载附件不会改变已读状态；阅读已读邮件也不会重复写入标记。附件下载仍可在对话里让助手保存到当前工作区。
 
 ## 提供的工具
 
@@ -39,11 +39,12 @@ DeepSeek Harness（DSH）插件：通过 IMAP + TLS 连接同济大学学校邮�
 | `school_mail_folders` | 列出邮箱文件夹与用途标记（收件箱、草稿箱、已发送等） |
 | `school_mail_list` | 列出某个文件夹的最新邮件摘要，可用 `beforeUid` 翻页 |
 | `school_mail_search` | 在服务器端搜索：全文关键词、发件人、主题、日期范围、未读状态 |
-| `school_mail_read` | 按 UID 读取邮件头部、正文文本与附件清单，不改变已读状态 |
+| `school_mail_read` | 按 UID 读取邮件头部、正文文本与附件清单；成功读取正文后自动在服务器上添加 `\Seen`（同步到其他邮件客户端） |
+| `school_mail_mark_read` | 不读取正文，直接把指定文件夹中的一封邮件标为已读（在服务器上添加 `\Seen`）；仅在需要提前标记或由用户明确要求时调用 |
 | `school_mail_save_draft` | 把新邮件保存到草稿箱（`\Draft`），**不会发送** |
 | `school_mail_download_attachment` | 把邮件附件存到当前工作区；默认目录 `school-mail-attachments/<UID>/`，不覆盖已有文件，不能写出工作区 |
 
-读取均使用 `EXAMINE` 和 `BODY.PEEK`，不会把邮件标为已读。插件没有 SMTP 或发送工具。
+列出、搜索和下载附件使用 `EXAMINE` 与 `BODY.PEEK`，不会改变标记。读取正文会先用 `SELECT` 以读写方式打开邮箱，用 `BODY.PEEK[]` 取得并解析正文后再用 `UID STORE` 添加 `\Seen`，随后重新读取标记确认写入；读取或解析失败时不会标记，已是已读的邮件不会重复写入。界面和对话里的完整正文读取会自动标记，没有单独的「标为已读」按钮。插件没有 SMTP 或发送工具。
 
 ## 限制
 
@@ -61,6 +62,6 @@ DeepSeek Harness（DSH）插件：通过 IMAP + TLS 连接同济大学学校邮�
 node --test
 ```
 
-测试使用本地模拟 IMAP 服务器，覆盖登录（含 LITERAL+ 非 ASCII 密码）、LIST/XLIST、SEARCH、FETCH（头部、正文与附件）、草稿 APPEND、MIME/RFC 2047 解码等。实际连接同济邮箱还需要在设置页填入有效的客户端专用密码。
+测试使用本地模拟 IMAP 服务器，覆盖登录（含 LITERAL+ 非 ASCII 密码）、LIST/XLIST、SEARCH、FETCH（头部、正文与附件）、SELECT、读取时自动标为已读、UID STORE 保留其他标记、重复读取不重复写入、草稿 APPEND、MIME/RFC 2047 解码等。实际连接同济邮箱还需要在设置页填入有效的客户端专用密码。
 
 Host 文件：`index.js`、`lib/`；Client 设置页：`client.js`；元数据与图标：`locale/`、`icon.svg`。

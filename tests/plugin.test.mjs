@@ -16,13 +16,14 @@ function registrations() {
   return { tools, routes }
 }
 
-test('registers six unambiguous tools and one authenticated settings route', () => {
+test('registers seven unambiguous tools and one authenticated settings route', () => {
   const { tools, routes } = registrations()
   assert.deepEqual(inject, ['tools', 'webServer', 'credentials'])
   assert.deepEqual(tools.map(tool => tool.name).sort(), [
     'school_mail_download_attachment',
     'school_mail_folders',
     'school_mail_list',
+    'school_mail_mark_read',
     'school_mail_read',
     'school_mail_save_draft',
     'school_mail_search',
