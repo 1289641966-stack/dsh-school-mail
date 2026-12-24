@@ -72,3 +72,10 @@ test('summary handles a mailbox without a junk folder', async () => {
   assert.equal(summary.unread, 2)
   assert.equal(summary.messages.length, 3)
 })
+
+test('older unseen messages are included beyond recent window',async()=>{
+ const c=new SummaryClient(false)
+ c.recentHeaders=async()=>c.byFolder.INBOX.slice(-1)
+ const summary=await summarizeInboxAndJunk(c)
+ assert.deepEqual(summary.messages.map(x=>x.uid).sort(),[11,12])
+})

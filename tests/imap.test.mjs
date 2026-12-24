@@ -253,3 +253,43 @@ test('reports authentication failure with the client-password hint', async () =>
   assert.equal(failure?.code, 'IMAP_AUTH_FAILED')
   assert.match(failure.message, /客户端专用密码/u)
 })
+
+test('recent window fetches only new headers, refreshes flags, checks UIDVALIDITY and falls back', async () => {
+  const client = makeClient({ port: 1 })
+  client._mailbox = { raw: 'INBOX', exists: 10000, uidValidity: 42 }
+  const requests = []
+  let seen = false
+  client._command = async ([command]) => {
+    const end = client._mailbox.exists
+    assert.equal(command.text, `FETCH ${end - 1}:${end} (UID FLAGS)`)
+    return { status: 'OK', records: [end - 1, end].map(i => ({
+      text: `* ${i} FETCH (UID ${i + 42} FLAGS (${seen ? '\\Seen' : ''}))`,
+    })) }
+  }
+  client.fetchHeaders = async ids => { requests.push(ids); return ids.map(uid => ({ uid, subject: String(uid) })) }
+  assert.equal((await client.recentHeaders(2)).length, 2)
+  seen = true
+  assert.deepEqual((await client.recentHeaders(2))[0].flags, ['\\Seen'])
+  client._mailbox.exists++
+  await client.recentHeaders(2)
+  client._mailbox.uidValidity++
+  await client.recentHeaders(2)
+  assert.deepEqual(requests, [[10041, 10042], [10043], [10042, 10043]])
+  client._command = async () => ({ status: 'BAD' })
+  assert.equal(await client.recentHeaders(2), null)
+})
+
+test('incremental pages revalidate flags and load only missing headers',async()=>{
+ const client=Object.create(ImapClient.prototype)
+ client._mailbox={uidValidity:1,raw:'INBOX'}
+ const requests=[]
+ client.fetchHeaders=async ids=>{requests.push(ids);return ids.map(uid=>({uid,flags:[]}))}
+ client._command=async()=>({status:'OK',records:[{text:'* 2 FETCH (UID 3 FLAGS (\\Seen))'}]})
+ await client.incrementalHeaders([3])
+ const page=await client.incrementalHeaders([3,4])
+ assert.deepEqual(requests,[[3],[4]])
+ assert.deepEqual(page[0].flags,['\\Seen'])
+ client._mailbox.uidValidity=2
+ await client.incrementalHeaders([3])
+ assert.equal(requests.length,3)
+})

@@ -5,6 +5,12 @@ import { apply } from '../index.js'
 import { ImapClient } from '../lib/imap.js'
 import { FakeImapServer } from './fake-imap.mjs'
 
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+const isolated=mkdtempSync(join(tmpdir(),'mail-test-'))
+process.env.DSH_HOME=isolated
+test.after(()=>rmSync(isolated,{recursive:true,force:true}))
 function fakeResponse() {
   let finish
   const finished = new Promise(resolve => { finish = resolve })
@@ -49,14 +55,15 @@ async function callRoute(route, method, path, body) {
 
 test('settings API validates, saves credentials without echoing them, tests, and disconnects', async () => {
   let record
+  const keys=new Map()
   let capturedRoute
   const ctx = {
     tools: { register() { return () => {} } },
     webServer: { register(route) { capturedRoute = route; return () => {} } },
     credentials: {
-      async readRecord(key) { assert.equal(key, 'school-mail/account'); return record },
-      async modifyRecord(key, mutate) { assert.equal(key, 'school-mail/account'); record = await mutate(record); return record },
-      async deleteRecord(key) { assert.equal(key, 'school-mail/account'); record = undefined },
+      async readRecord(key) { if(/^school-mail\/offline-[a-f0-9]{64}$/.test(key))return keys.get(key);assert.equal(key, 'school-mail/account'); return record },
+      async modifyRecord(key, mutate) { if(/^school-mail\/offline-[a-f0-9]{64}$/.test(key))return keys.set(key,await mutate(keys.get(key)));assert.equal(key, 'school-mail/account'); record = await mutate(record); return record },
+      async deleteRecord(key) { if(/^school-mail\/offline-[a-f0-9]{64}$/.test(key))return keys.delete(key);assert.equal(key, 'school-mail/account'); record = undefined },
     },
     effect(callback) { return callback() },
     get() { return undefined },
@@ -117,8 +124,14 @@ test('settings API validates, saves credentials without echoing them, tests, and
     const unknown = await callRoute(capturedRoute, 'GET', '/api/school-mail/nope')
     assert.equal(unknown.status, 404)
 
+    const data={email:record.payload.email,updatedAt:record.payload.updatedAt}
+    const saved=await callRoute(capturedRoute,'POST','/api/school-mail/offline',{...data,value:[{body:'test'}],revision:null})
+    assert.equal(saved.status,200)
+    assert.equal(keys.size,1)
+    assert.equal((await callRoute(capturedRoute,'POST','/api/school-mail/offline',data)).json.value[0].body,'test')
     const disconnected = await callRoute(capturedRoute, 'POST', '/api/school-mail/disconnect')
     assert.equal(disconnected.status, 200)
+    assert.equal(keys.size,0)
     assert.equal(disconnected.json.state.configured, false)
     assert.equal(record, undefined)
 
@@ -218,6 +231,11 @@ test('mailbox API serves folders, list, search, and sanitized message reads', as
 
     const storesAfterFirstRead = server.commands.filter(command => /^UID STORE /iu.test(command.text)).length
     assert.equal(storesAfterFirstRead, 1)
+    const transfer={folder:'INBOX',uid:11,index:1,revision:read.json.message.revision}
+    const attachment=await callRoute(capturedRoute,'POST','/api/school-mail/transfer-attachment',transfer)
+    assert.equal(attachment.status,200)
+    assert.equal(Buffer.from(attachment.json.base64,'base64').toString(),'PDFDATA')
+    assert.equal((await callRoute(capturedRoute,'POST','/api/school-mail/transfer-attachment',{...transfer,revision:'stale'})).status,409)
     const readAgain = await callRoute(capturedRoute, 'POST', '/api/school-mail/read', {
       folder: 'INBOX', uid: 11, maxBodyChars: 500,
     })

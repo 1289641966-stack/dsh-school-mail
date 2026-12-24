@@ -3,6 +3,251 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
+    // DSH_LINKS_BEGIN
+const linkId='school-mail'
+const linkNames={'data-space':'资料空间','translate-excel':'翻译与词汇','code-atlas':'代码全貌解读','side-chat':'侧边聊天','video-to-text':'视频转文字','school-mail':'同济邮箱','github-workbench':'GitHub 工作台','project-memory':'记忆与隐私'}
+const linkActions={'data-space':'选择空间保存资料','translate-excel':'翻译正文、字幕与复习生词','code-atlas':'本地阅读代码与调用关系','side-chat':'在当前对话打开讨论草稿','video-to-text':'转写、字幕与课程笔记','school-mail':'收件箱、待办与日程','github-workbench':'仓库、分支与文件','project-memory':'检查共享范围与恢复状态'}
+let linkHub
+function makeLinkHub(){
+  const plugins=new Map(),listeners=new Set()
+  let packet,timer,dialog
+  function broadcast(){for(const fn of listeners)fn()}
+  function clear(){clearTimeout(timer);packet=null;broadcast()}
+  function navigate(id){
+    const go=plugins.get(id)
+    if(!go)throw Error('请先安装并启用'+linkNames[id])
+    go()
+  }
+  function send(source,target,item){
+    if(packet?.busy)throw Error('正在接收上一份资料，请稍后再试')
+    if(!plugins.has(target))throw Error('请先安装并启用'+linkNames[target])
+    if(!item||!item.name||(!item.file&&!item.text?.trim()&&!item.files?.length))throw Error('没有可转交的内容')
+    const bytes=item.file?.size??new Blob([item.text||JSON.stringify(item.files)]).size
+    if(bytes>12*1024*1024)throw Error('一次最多转交 12 MB，请缩小范围')
+    if(!window.confirm([linkNames[source]+' → '+linkNames[target],item.name+' · '+Math.ceil(bytes/1024)+' KB',item.text?.slice(0,180)||'',packet?'将替换尚未接收的内容。':'','仅在当前窗口暂存 2 分钟，目标页确认后才会使用。继续？'].filter(Boolean).join('\n')))return false
+    clear()
+    packet={source,target,item,until:Date.now()+120000}
+    timer=setTimeout(clear,120000)
+    broadcast()
+    try{navigate(target)}catch(e){clear();throw e}
+    return true
+  }
+  function palette(){
+    if(dialog?.open){dialog.close();return}
+    const node=(tag,text,css)=>{const el=document.createElement(tag);if(text)el.textContent=text;el.style.cssText=css||'';return el}
+    dialog=node('dialog','','margin:auto;width:min(440px,92vw);max-height:80vh;border:1px solid var(--dsw-alias-border-l1,#8885);border-radius:17px;padding:18px;background:var(--dsw-alias-bg-base,Canvas);color:var(--dsw-alias-label-primary,CanvasText);box-shadow:0 18px 64px #0003;font:14px/1.5 system-ui')
+    dialog.setAttribute('aria-label','插件工作台')
+    const box=dialog
+    const pending=node('div')
+    function renderPending(){
+      pending.replaceChildren()
+      const p=packet
+      if(!p)return
+      const line=node('div','待接收 · '+linkNames[p.target]+' · '+p.item.name.slice(0,72),'margin:8px 0;font-size:13px;overflow-wrap:anywhere')
+      const resume=node('button','打开目标页','background:transparent;border:0;cursor:pointer;color:inherit')
+      resume.onclick=()=>{box.close();if(packet===p)navigate(p.target)}
+      const discard=node('button','丢弃','background:transparent;border:0;cursor:pointer;color:inherit')
+      discard.onclick=()=>{if(packet===p&&!p.busy)clear()}
+      line.append(resume,discard);pending.append(line)
+    }
+    listeners.add(renderPending)
+    renderPending()
+    box.onclose=()=>{listeners.delete(renderPending);box.remove()}
+    const header=node('div','','display:flex;align-items:center;justify-content:space-between;margin-bottom:12px')
+    const close=node('button','关闭','cursor:pointer;color:inherit;background:transparent;border:0')
+    close.onclick=()=>box.close()
+    header.append(node('strong','插件工作台','font-size:17px'),close)
+    const input=node('input','','box-sizing:border-box;width:100%;padding:10px;border:1px solid var(--dsw-alias-border-l1,#8886);border-radius:9px;background:transparent;color:inherit')
+    input.placeholder='搜索插件或操作'
+    const list=node('div','','margin-top:8px;max-height:52vh;overflow:auto')
+    function render(){
+      list.replaceChildren()
+      for(const [id,name] of Object.entries(linkNames)){
+        const active=plugins.has(id)
+        if(!(id+name+linkActions[id]).toLowerCase().includes(input.value.trim().toLowerCase()))continue
+        const b=node('button','','display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px;width:100%;padding:10px;border:0;border-radius:9px;background:transparent;color:inherit;cursor:pointer;font:inherit')
+        b.append(node('span',name),node('span',active?linkActions[id]:'未启用','font-size:12px;opacity:.68'))
+        b.disabled=!active
+        if(!active)b.style.opacity='.45'
+        b.onmouseenter=()=>b.style.background='var(--dsw-alias-bg-layer-2,#8882)'
+        b.onmouseleave=()=>b.style.background='transparent'
+        b.onclick=()=>{box.close();try{navigate(id)}catch(e){window.alert(e.message)}}
+        list.append(b)
+      }
+      if(!list.childElementCount)list.append(node('p','没有匹配的操作'))
+    }
+    input.oninput=render
+    input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)list.querySelector('button:enabled')?.click()}
+    render()
+    box.append(header,input,pending,list,node('small','⌘ / Ctrl + Shift + K　打开工作台　·　Esc 关闭','display:block;opacity:.68;margin-top:12px'))
+    const host=document.querySelector('[data-dsh-workbench]')
+    if(!host){listeners.delete(renderPending);return}
+    host.append(box);box.showModal();input.focus()
+  }
+  const keyboard=e=>{
+    if(e.defaultPrevented||e.repeat||e.isComposing||!(e.metaKey||e.ctrlKey)||!e.shiftKey||e.altKey||e.code!=='KeyK')return
+    e.preventDefault();palette()
+  }
+  return {plugins,listeners,palette,send,clear,peek(id){return packet?.target===id&&packet.until>Date.now()?packet:null},
+    register(id,go){
+      if(!plugins.size)window.addEventListener('keydown',keyboard)
+      plugins.set(id,go);broadcast()
+      return ()=>{
+        if(plugins.get(id)!==go)return
+        plugins.delete(id)
+        if(packet?.target===id||packet?.source===id)clear()
+        if(!plugins.size){window.removeEventListener('keydown',keyboard);dialog?.close()}
+        broadcast()
+      }
+    }}
+}
+function registerLinks(ctx){
+  if(typeof window==='undefined'||typeof window.addEventListener!=='function'||typeof document==='undefined')return
+  linkHub=window[Symbol.for('dsh.local.link.v1')]??=makeLinkHub()
+  ctx.slots.inject('shell.overlay',()=>ctx.slots.register({name:'shell.overlay',id:'workbench-'+linkId,order:190},()=>h('div',{'data-dsh-workbench':linkId,style:{display:'contents'}})))
+  ctx.effect(()=>linkHub.register(linkId,()=>{
+    const layout=ctx.get?.('layout')||ctx.layout
+    if(!layout?.selectPanel)throw Error('当前 DSH 不支持切换面板，请通过左栏打开')
+    layout.selectPanel(linkId==='side-chat'?null:linkId==='code-atlas'?'code-atlas-0b9e4e01':linkId)
+    if(linkId==='side-chat'){
+      const right=ctx.get?.('sidebarRight')
+      if(right?.openTab)setTimeout(()=>right.openTab('side-chat'),160)
+      else window.alert('请在当前主对话的右侧边栏打开「侧边聊天」。')
+    }
+  }),'插件工作台')
+}
+const linkStyle={border:'1px solid var(--dsw-alias-border-l1,#8885)',background:'transparent',borderRadius:7,padding:'5px 9px',color:'inherit',font:'inherit',fontSize:12,cursor:'pointer',margin:2}
+function linkOut(target,label,read){
+  if(!linkHub?.plugins.has(target))return null
+  return h('button',{type:'button',style:linkStyle,onClick:async e=>{
+    const b=e.currentTarget;b.disabled=true
+    try{linkHub.send(linkId,target,await read())}catch(err){window.alert(err.message)}finally{b.disabled=false}
+  }},label)
+}
+function LinkInbox({accept,caption,disabled}){
+  const [,tick]=React.useState(0)
+  const refresh=()=>tick(x=>x+1)
+  const [error,note]=React.useState(''),[busy,setBusy]=React.useState(false)
+  React.useEffect(()=>{if(!linkHub)return;linkHub.listeners.add(refresh);refresh();return ()=>linkHub.listeners.delete(refresh)},[])
+  const p=linkHub?.peek(linkId)
+  React.useEffect(()=>{note('')},[p])
+  if(!p)return null
+  return h('section',{'aria-label':'待接收资料',style:{flexShrink:0,padding:'8px 12px',fontSize:13,overflowWrap:'anywhere',borderBottom:'1px solid var(--dsw-alias-border-l1,#8885)'}},
+    h('strong',null,'来自'+linkNames[p.source]+' · '),p.item.name.slice(0,96),
+    h('button',{type:'button',style:linkStyle,disabled:disabled||busy,onClick:async()=>{
+      if(linkHub.peek(linkId)!==p||p.busy)return
+      p.busy=true;setBusy(true);note('')
+      try{await accept(p.item);if(linkHub.peek(linkId)===p)linkHub.clear()}
+      catch(e){note(e.message)}finally{setBusy(false);p.busy=false}
+    }},caption),h('button',{type:'button',disabled:busy,style:linkStyle,onClick:()=>{if(linkHub.peek(linkId)===p)linkHub.clear()}},'丢弃'),
+    error?h('div',{role:'alert'},error):null)
+}
+// DSH_LINKS_END
+      function Calendar({row}){
+        const [when,choose]=React.useState('')
+        function exportEvent(){
+          const date=new Date(when)
+          if(!Number.isFinite(+date))return
+          const iso=d=>d.toISOString().replace(/[-:]/g,'').slice(0,15)+'Z'
+          const escape=v=>String(v||'').replace(/\\/g,'\\\\').replace(/\r\n|\n|\r/g,'\\n').replace(/[,;]/g,'\\$&')
+          const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//DSH//School Mail//ZH','BEGIN:VEVENT','UID:'+crypto.randomUUID()+'@dsh.local','DTSTAMP:'+iso(new Date()),'DTSTART:'+iso(date),'DTEND:'+iso(new Date(+date+1800000)),'SUMMARY:'+escape(row.subject),'DESCRIPTION:'+escape(row.deadline),'END:VEVENT','END:VCALENDAR']
+          const fold=line=>{let out='',n=0;for(const c of line){const len=new TextEncoder().encode(c).length;if(n+len>74){out+='\r\n ';n=1}out+=c;n+=len}return out}
+          const a=document.createElement('a')
+          a.href=URL.createObjectURL(new Blob([lines.map(fold).join('\r\n')+'\r\n'],{type:'text/calendar;charset=utf-8'}))
+          a.download='待办.ics';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+        }
+        return h('div',null,h('label',null,'本地时间 · 30 分钟 ',h('input',{type:'datetime-local',value:when,onChange:e=>choose(e.target.value)})),
+          h('button',{type:'button',className:'tjmail-button',disabled:!when,onClick:exportEvent},'导出日历 ICS'))
+      }
+function ResourcePanel(){
+  const [data,show]=React.useState(null),[note,tell]=React.useState(''),[busy,wait]=React.useState(false)
+  const [options,edit]=React.useState({})
+  async function request(body){
+    wait(true)
+    try{
+      const result=await (await fetch('/api/plugin-check/dsh-school-mail?manage=1',{cache:'no-store',...(body?{method:'POST',headers:{'content-type':'application/json','x-dsh-local':'1'},body:JSON.stringify(body)}:{})})).json()
+      if(!result.ok)throw Error(result.message)
+      show(result);edit(result.settings);tell(result.message||'')
+    }catch(e){tell(e.message)}finally{wait(false)}
+  }
+  const button=(text,body)=>h('button',{type:'button',disabled:busy,style:{cursor:'pointer',border:'1px solid var(--dsw-alias-border-l1)',background:'transparent',color:'inherit',borderRadius:7,padding:'5px 9px',margin:3},onClick:()=>request(body)},text)
+  const line=(title,r)=>h('p',null,title+' · 输入 '+r.input+' / 输出 '+r.output+' / 估算 '+r.estimated+' · 缓存 '+r.hits+' 次')
+  const numeric=(k,label)=>h('label',{key:k,style:{display:'flex',justifyContent:'space-between',marginBlock:6}},label,h('input',{style:{width:100},type:'number',min:0,value:options[k]??0,onChange:e=>edit({...options,[k]:Number(e.target.value)})}))
+  const toggle=(k,label)=>h('label',{style:{display:'block'}},h('input',{type:'checkbox',checked:!!options[k],onChange:e=>edit({...options,[k]:e.target.checked})}),label)
+  const model=['dsh-code-atlas','dsh-school-mail','dsh-translate-excel','dsh-video-to-text'].includes('dsh-school-mail')
+  return h('details',{onToggle:e=>{if(e.target.open&&!data)request()},style:{fontSize:13,marginBlock:12}},
+    h('summary',{style:{cursor:'pointer',fontWeight:600}},'用量与本机备份'),
+    h('div',{role:'status'},busy?'处理中…':note),
+    data?h('div',null,
+      h('p',null,'DSH 进程内存 '+data.rss+' MB'+(model||'dsh-school-mail'==='dsh-data-space'?' · 软上限 '+data.memory.mb+' MB':'')),
+      model?h('div',null,h('strong',null,'AI 用量 · tokens / UTC'),
+        data.broken?h('div',{role:'alert'},'用量记录损坏，已暂停新调用'):null,
+        line('今日',data.today),line('本月',data.month),
+        data.last?h('p',null,'上次预计输入 '+data.last.input+' · 输出上限 '+data.last.max+(data.last.blocked?' · 预算不足':' · 合计 '+data.last.spent)):null,
+        h('small',null,'预算按预计输入和最大输出预留。未报告用量时按字符估算。0 表示不限。'),
+        numeric('task','单次任务'),numeric('day','每天'),numeric('month','每月'),
+        toggle('economy','低成本模式 · 每次输出最多 2048'),
+        toggle('cache','本机内存复用相同请求 · 最长 5 分钟')):null,
+      model||'dsh-school-mail'==='dsh-data-space'?numeric('memory','内存软上限 MB · 0 自动'):null,
+      'dsh-school-mail'==='dsh-video-to-text'?h('small',null,'设为 1024 MB 或更低启用单任务、单线程模式。'):null,
+      model||'dsh-school-mail'==='dsh-data-space'?button('保存设置',{action:'settings',settings:options}):null,button('刷新'),
+      data.backups?h('div',null,h('p',null,'每天自动备份 · 保留最近 7 份'),button('立即备份',{action:'backup'}),
+        data.backups.map(id=>h('div',{key:id},new Date(Number(id.slice(0,13))).toLocaleString(),button('校验',{action:'verify',id})))):h('small',null,'不备份 GitHub 账号凭据或仓库源码。')):null)
+}
+function EnvironmentCheck() {
+      const dialog = React.useRef(null)
+      const [report,setReport] = React.useState(null)
+      const [busy,setBusy] = React.useState(false)
+      const zh = typeof document === 'undefined' || (document.documentElement.lang || navigator.language || 'zh').startsWith('zh')
+      const tr = (a,b) => zh ? a : b
+      const title = tr('环境检查','Environment check')
+      const labels = {
+        storage:tr('DSH 数据目录可写','Writable DSH home'), model:tr('模型服务接口','Model service'),
+        sessions:tr('对话服务','Session service'),credentials:tr('凭据服务','Credential service'),
+        platform:tr('自动安装平台支持','Runtime platform support'),engine:tr('记忆引擎','Memory engine'),
+        video:tr('解码和 OCR','Video decoding and OCR'),speech:tr('语音模块路径','Speech module path'),
+        template:tr('Excel 模板','Excel template'),
+      }
+      const fixes = {
+        storage:tr('检查 DSH 数据目录的写入权限。','Check write access to DSH home.'),
+        model:tr('在 DSH 设置中启用模型服务。','Enable model services in DSH.'),
+        sessions:tr('重新打开主对话。','Reopen the main conversation.'),
+        credentials:tr('请在桌面版启用凭据服务。','Enable the desktop credential service.'),
+        reveal:tr('请使用系统文件管理器手动打开路径。','Open the path in a file manager.'),
+        git:tr('安装 Git 并重启 DSH。没有 Git 时可用 tar 下载源码快照。','Install Git and restart DSH. With tar, a source snapshot is still available.'),
+        tar:tr('安装 tar 以使用归档下载。Git 克隆仍可单独使用。','Install tar for archive downloads. Git can clone independently.'),
+        platform:tr('请使用支持的系统和处理器。','Use a supported OS and processor.'),
+        engine:tr('检查独立引擎是否已启用且为 0.8.9，或重新安装内置版。','Check standalone engine 0.8.9 or reinstall the bundled version.'),
+        video:tr('等待自检结束。若失败，在视频页重试安装。','Wait for validation, then retry on the video page if needed.'),
+        speech:tr('检查 DSH 安装包中的 sherpa-onnx-node。','Check sherpa-onnx-node in the DSH installation.'),
+        template:tr('重新安装插件，已有词汇表请保留。','Reinstall the plugin and keep existing workbooks.'),
+      }
+      async function check(){
+        setBusy(true)
+        try {
+          const r=await fetch('/api/plugin-check/dsh-school-mail',{cache:'no-store',signal:AbortSignal.timeout(7000)})
+          if (!r.ok) throw Error()
+          const data=await r.json()
+          if (!Array.isArray(data.checks)) throw Error()
+          setReport(data)
+        }catch{setReport(false)}finally{setBusy(false)}
+      }
+      const btn={display:'inline-flex',alignItems:'center',justifyContent:'center',gap:6,padding:'6px 10px',border:'1px solid var(--dsw-alias-border-l1)',borderRadius:8,background:'var(--dsw-alias-bg-base)',color:'var(--dsw-alias-label-primary)',font:'inherit',fontSize:13,cursor:'pointer'}
+      const muted={color:'var(--dsw-alias-label-secondary)',fontSize:12,lineHeight:1.65,overflowWrap:'anywhere'}
+      return h(React.Fragment,null,
+        linkHub?h('button',{type:'button',title:'插件工作台','aria-label':'插件工作台',onClick:()=>linkHub.palette(),style:{...btn,padding:6,width:30,height:30,border:0,color:muted.color}},h('svg',{width:17,height:17,viewBox:'0 0 20 20',fill:'none',stroke:'currentColor',strokeWidth:1.5,'aria-hidden':true},...[2,11].flatMap(x=>[2,11].map(y=>h('rect',{key:x+'-'+y,x,y,width:6,height:6,rx:1.5}))))):null,
+        h('button',{type:'button',title,'aria-label':title,'aria-haspopup':'dialog',style:{...btn,width:30,height:30,padding:0,flex:'none',border:0,color:muted.color},onClick:()=>{dialog.current.showModal();void check()}},
+          h('svg',{width:17,height:17,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.7,strokeLinecap:'round','aria-hidden':true},h('circle',{cx:12,cy:12,r:9}),h('path',{d:'M12 11v5M12 7.5v.2'}))),
+        h('dialog',{ref:dialog,'aria-label':title,style:{background:'var(--dsw-alias-bg-base)',color:'var(--dsw-alias-label-primary)',margin:'auto',width:'min(390px,92vw)',maxHeight:'85vh',padding:22,borderRadius:16,border:'1px solid var(--dsw-alias-border-l1)',boxShadow:'0 12px 48px color-mix(in srgb,var(--dsw-alias-label-primary) 13%,transparent)',textAlign:'left',fontSize:14,lineHeight:1.6,overflow:'auto',whiteSpace:'normal'}},
+          h('div',{style:{display:'flex',alignItems:'center',justifyContent:'space-between'}},h('strong',{style:{fontSize:17}},title),h('button',{type:'button',style:btn,onClick:()=>dialog.current.close()},tr('关闭','Close'))),
+          h('div',{'aria-live':'polite',style:{margin:'12px 0'}},busy?tr('检查中…','Checking…'):report===false?tr('无法读取状态，请重启 DSH 后重试。','Restart DSH and try again.'):report?h(React.Fragment,null,
+            h('p',{style:{...muted,marginBottom:14}},report.id+' '+report.version+' · '+report.system+' '+report.arch+' · Node '+report.node),
+            report.checks.map(item=>h('div',{key:item.label,style:{borderTop:'1px solid var(--dsw-alias-border-l1)',padding:'10px 0'}},
+              h('div',{style:{display:'flex',justifyContent:'space-between',gap:12}},labels[item.label]||item.label,h('span',{style:{color:item.ok?'var(--dsw-alias-state-success-primary)':'var(--dsw-alias-state-warn-primary)'}},item.ok?tr('通过','OK'):tr('待处理','Check'))),
+              !item.ok?h('div',{style:muted},fixes[item.help]):null)),
+            h('p',{style:muted},tr('仅检查本机组件与路径。账号、模型调用和网络连接未测试。','Local components and paths only. Accounts, inference and network access are untested.'))):null),
+          h(ResourcePanel),h('button',{type:'button',disabled:busy,onClick:check,style:btn},tr('重新检查','Check again'))))
+    }
     const { useEffect, useRef, useState } = React
 
     const API = '/api/school-mail'
@@ -14,7 +259,7 @@ window.__ModuleLoader__.load({
         nav: '同济大学邮箱',
         panel: '同济邮箱',
         title: '同济大学邮箱',
-        lead: '在 DSH 侧边栏中查看、搜索和阅读学校邮箱的邮件。',
+        lead: '连接校园邮箱，查看邮件、搜索往来记录和管理草稿。',
         connectionTitle: '连接状态',
         refreshStatus: '刷新状态',
         mailRefresh: '刷新邮件',
@@ -65,7 +310,7 @@ window.__ModuleLoader__.load({
         statusRead: '已读',
         autoReadHint: '打开未读邮件会自动标为已读，并同步到邮箱服务器。',
         attachmentsLabel: '附件',
-        attachmentsHint: '附件在这里只显示名称、类型和大小，当前不支持在侧栏下载。',
+        attachmentsHint: '启用资料空间后可按需转存附件，单个上限 12 MB。',
         bodyTruncated: '正文过长，已截断显示。',
         emptyBody: '（没有可读的文本正文）',
         loading: '正在读取连接状态…',
@@ -81,7 +326,7 @@ window.__ModuleLoader__.load({
         testing: '正在测试…',
         disconnecting: '正在清除…',
         disconnect: '清除凭据',
-        confirmDisconnect: '确定清除已保存的邮箱凭据吗？之后这个插件将无法访问邮箱。',
+        confirmDisconnect: '确定清除邮箱凭据及本机离线邮件和待办吗？',
         confirm: '确认清除',
         cancel: '取消',
         formTitle: '邮箱账号',
@@ -190,7 +435,7 @@ window.__ModuleLoader__.load({
         statusRead: 'Read',
         autoReadHint: 'Opening an unread message marks it as read on the mail server.',
         attachmentsLabel: 'Attachments',
-        attachmentsHint: 'Attachments are listed here by name, type, and size; sidebar downloads are not available.',
+        attachmentsHint: 'Enable Data Space to transfer attachments up to 12 MB.',
         bodyTruncated: 'The message is too long and has been truncated for display.',
         emptyBody: '(No readable text body.)',
         loading: 'Loading connection status…',
@@ -206,7 +451,7 @@ window.__ModuleLoader__.load({
         testing: 'Testing…',
         disconnecting: 'Removing…',
         disconnect: 'Remove credentials',
-        confirmDisconnect: 'Remove the saved mailbox credentials? The plugin will no longer be able to access the mailbox.',
+        confirmDisconnect: 'Remove saved credentials, local mail and tasks? The plugin will no longer be able to access the mailbox.',
         confirm: 'Remove',
         cancel: 'Cancel',
         formTitle: 'Mailbox account',
@@ -411,6 +656,24 @@ window.__ModuleLoader__.load({
   .tjmail-card { padding:14px; border-radius:12px; }
   .tjmail-actions .tjmail-button { flex:1 1 auto; }
 }
+
+.tjmail-page{container:mail / inline-size;font-size:13px;line-height:1.55}
+.tjmail-page.is-standalone .tjmail-inner{max-width:1080px;padding:24px clamp(16px,4cqi,44px) 40px;gap:24px}
+.tjmail-settings{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(230px,1fr);gap:24px;align-items:start}
+.tjmail-support{display:grid;min-width:0;gap:12px}
+.tjmail-page .tjmail-card{border-radius:12px;gap:12px;padding:18px;box-shadow:none}
+.tjmail-support .tjmail-card{background:var(--dsw-alias-bg-layer-1);border:0}
+.tjmail-page .tjmail-guide{display:block}
+.tjmail-guide summary{cursor:pointer}
+.tjmail-page .tjmail-steps{margin:12px 0;padding-left:18px;line-height:1.75}
+.tjmail-page .tjmail-help,.tjmail-page .tjmail-footer-note{font-size:12px;line-height:1.65}
+.tjmail-page .tjmail-input,.tjmail-page .tjmail-button{border-radius:8px;min-height:34px}
+.tjmail-page .tjmail-form>.tjmail-actions{margin-top:4px}
+.tjmail-form .tjmail-button{flex:1}
+.tjmail-page .tjmail-message{padding-block:12px;border-radius:8px}
+.tjmail-page .tjmail-folder{border-radius:7px;min-height:32px}
+@container mail (max-width:700px){.tjmail-settings{grid-template-columns:minmax(0,1fr);gap:12px}.tjmail-page .tjmail-card{padding:14px}.tjmail-page.is-standalone .tjmail-inner{padding:16px;gap:16px}}
+
 `
 
     async function requestApi(path, init) {
@@ -640,6 +903,7 @@ window.__ModuleLoader__.load({
         let succeeded = false
         try {
           const data = await requestApi('/disconnect', { method: 'POST' })
+          try{localStorage.removeItem('school-mail.local.'+state.email+':'+state.updatedAt)}catch{}
           setState(data.state)
           setEmail('')
           setPassword('')
@@ -727,8 +991,8 @@ window.__ModuleLoader__.load({
         ),
       )
 
-      const guideCard = h('section', { className: 'tjmail-card tjmail-guide', 'aria-labelledby': 'tjmail-guide-title' },
-        h('h3', { className: 'tjmail-card-title', id: 'tjmail-guide-title' }, t('guideTitle')),
+      const guideCard = h('details', { className: 'tjmail-card tjmail-guide', 'aria-labelledby': 'tjmail-guide-title' },
+        h('summary', { className: 'tjmail-card-title', id: 'tjmail-guide-title' }, t('guideTitle')),
         h('ol', { className: 'tjmail-steps' },
           h('li', null,
             t('guide1'),
@@ -750,7 +1014,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'tjmail-head-copy' },
                 h('h2', { className: 'tjmail-title' }, t('title')),
                 h('p', { className: 'tjmail-lead' }, t('lead')),
-              ),
+              ), h(EnvironmentCheck),
               onBack ? h('button', { type: 'button', className: 'tjmail-button', onClick: onBack }, t('backToMail')) : null,
             ),
           ),
@@ -765,7 +1029,7 @@ window.__ModuleLoader__.load({
                   h('p', null, t('loadFailed')),
                   h('button', { type: 'button', className: 'tjmail-button', onClick: () => { void refresh() } }, t('retry')),
                 )
-              : h(React.Fragment, null, statusCard, formCard, guideCard),
+              : h('div', { className: 'tjmail-settings' }, formCard, h('aside',{className:'tjmail-support'},statusCard,guideCard)),
         ),
       )
     }
@@ -857,6 +1121,47 @@ window.__ModuleLoader__.load({
       const [unreadOnly, setUnreadOnly] = useState(false)
       const [viewMode, setViewMode] = useState('folder')
       const [selectedSender, setSelectedSender] = useState(null)
+      const key='school-mail.local.'+account.email+':'+account.updatedAt
+      const [saved,setSaved]=useState([]),revision=useRef(undefined)
+      const [note,notice]=useState('')
+      const offline=(value,rev)=>requestApi('/offline',{method:'POST',body:JSON.stringify({email:account.email,updatedAt:account.updatedAt,value,revision:rev})})
+      useEffect(()=>{
+        let alive=true
+        ;(async()=>{
+          let r=await offline()
+          if(!alive)return
+          let old
+          try{old=localStorage.getItem(key)}catch{}
+          if(old&&!r.value){
+            r=await offline(JSON.parse(old),null)
+            localStorage.removeItem(key)
+          }
+          if(alive){revision.current=r.revision;setSaved(r.value||[])}
+        })().catch(()=>notice('本机离线记录读取失败，已暂停写入。请检查账户和存储。'))
+        return ()=>{alive=false}
+      },[key])
+      async function saveRows(rows){
+        if(revision.current===undefined)return notice('离线记录尚未就绪')
+        try{const r=await offline(rows,revision.current);revision.current=r.revision;setSaved(r.value);notice('已加密保存在 DSH 本机目录')}
+        catch(e){notice(e.message)}
+      }
+      const classify=text=>/考试|考场|考核|exam/i.test(text)?'考试':/会议|研讨|meeting/i.test(text)?'会议':/课程|选课|作业|课表|course/i.test(text)?'课程':'其他'
+      const due=text=>text.split(/[。；\n！]/).find(x=>/截止|截至|之前|deadline|due by/i.test(x)&&/\d/.test(x))?.trim().slice(0,140)||''
+      function saveItem(m,todo){
+        const subject=m.subject||'无主题'
+        const deadline=due(subject+'\n'+m.body)
+        const row={subject,deadline,date:m.date,todo,body:todo?'':m.body,from:m.from}
+        if(!window.confirm('将'+(todo?'待办标题、来源和截止提示':'本封邮件正文和来源')+'加密保存在本机 DSH 中（不含附件）？'))return
+        saveRows([row,...saved.filter(x=>x.date!==row.date||x.subject!==subject||x.todo!==todo)].slice(0,60))
+      }
+      const btn=(name,click)=>h('button',{type:'button',className:'tjmail-button',onClick:click},name)
+      async function digest(items){
+        const text=items.map(x=>x.subject).join('\n').slice(0,6000)
+        if(!text||!window.confirm('将以下未读邮件标题发送给 DSH 默认模型，可能产生费用。无正文或附件。\n'+text))return
+        notice('正在生成摘要…')
+        try{notice((await requestApi('/digest',{method:'POST',body:JSON.stringify({text,confirmed:true})})).result)}
+        catch(e){notice(e.message)}
+      }
       const [summary, setSummary] = useState(null)
       const [summaryLoading, setSummaryLoading] = useState(true)
       const [summaryError, setSummaryError] = useState(null)
@@ -1268,6 +1573,9 @@ window.__ModuleLoader__.load({
         const attachments = message.attachments || []
         readerContent = h(React.Fragment, null,
           h('h3', { className: 'tjmail-reader-subject' }, message.subject || t('noSubject')),
+          h('div',null,classify(message.subject+' '+message.body),' · ',due(message.subject+' '+message.body)||'未识别明确截止提示',btn('生成待办',()=>saveItem(message,true)),btn('离线保存',()=>saveItem(message,false)),
+            linkOut('translate-excel',message.truncated?'翻译已显示正文':'翻译正文',()=>({name:'邮件正文.txt',text:message.body})),
+            linkOut('data-space','保存正文到资料空间',()=>({name:'邮件正文.txt',text:message.subject+'\n'+message.body}))),
           h('div', { className: 'tjmail-reader-meta' },
             h('div', null, h('span', null, t('fromLabel') + sep), h('strong', null, message.from || '—')),
             message.to ? h('div', null, h('span', null, t('toLabel') + sep), h('strong', null, message.to)) : null,
@@ -1283,6 +1591,11 @@ window.__ModuleLoader__.load({
                 h('h4', { className: 'tjmail-attachments-title' }, t('attachmentsLabel') + ' (' + attachments.length + ')'),
                 h('ul', { className: 'tjmail-attachment-list' },
                   attachments.map(attachment => h('li', { key: attachment.index, className: 'tjmail-attachment' },
+                    linkOut('data-space','转存附件',async()=>{
+                      if(attachment.size>12582912)throw Error('附件大于 12 MB')
+                      const r=await requestApi('/transfer-attachment',{method:'POST',body:JSON.stringify({folder:message.folderName,uid:message.uid,index:attachment.index,revision:message.revision})})
+                      return {name:r.name,file:new File([Uint8Array.from(atob(r.base64),c=>c.charCodeAt(0))],r.name)}
+                    }),
                     `${attachment.index}. ${attachment.filename} `,
                     h('span', null, `· ${attachment.contentType || 'application/octet-stream'}${attachment.size !== undefined ? ', ' + formatFileSize(attachment.size) : ''}${attachment.disposition === 'inline' ? (lang === 'zh' ? '，内嵌' : ', inline') : ''}`),
                   )),
@@ -1327,6 +1640,12 @@ window.__ModuleLoader__.load({
             h('aside', { className: 'tjmail-card tjmail-pane tjmail-summary-pane', 'aria-label': t('summaryTitle'), 'aria-busy': summaryLoading ? 'true' : undefined },
               h('h3', { className: 'tjmail-pane-title' }, t('summaryTitle')),
               h('p', { className: 'tjmail-help' }, t('summarySubtitle')),
+              h('details',null,h('summary',null,'未读摘要 · '+summaryMessages.filter(isMessageUnread).length+' 封已载入'),
+                btn('AI 汇总标题',()=>digest(summaryMessages.filter(isMessageUnread))),
+                summaryMessages.filter(isMessageUnread).map(x=>h('p',{key:x.folder+x.uid},btn(classify(x.subject)+' · '+x.subject,()=>openMessage(x.folder,x.uid)),due(x.subject)))),
+              h('details',null,h('summary',null,'本机待办与离线邮件 · '+saved.length),
+                saved.map((x,i)=>h('details',{key:i},h('summary',null,(x.todo?'待办 · ':'离线 · ')+x.subject),h('p',null,x.date+' '+x.from+' '+x.deadline),h('pre',{style:{whiteSpace:'pre-wrap'}},x.body),x.todo?h(Calendar,{row:x}):null,btn(x.todo?'完成':'移除',()=>saveRows(saved.filter((_,j)=>i!==j)))))),
+              note?h('p',{style:{whiteSpace:'pre-wrap'}},note):null,
               summaryContent,
             ),
             h('section', { className: 'tjmail-card tjmail-pane tjmail-messages-pane', 'aria-label': t('messagesTitle') },
@@ -1424,7 +1743,7 @@ window.__ModuleLoader__.load({
         })
       }
       return h(MailboxView, {
-        t, lang, account, compact,
+        key:account.email+account.updatedAt,t, lang, account, compact,
         onOpenSettings: () => setShowSettings(true),
       })
     }
@@ -1433,6 +1752,7 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale', 'sidebarRightTabs'],
       __test: { linkifyBody, applyAutoReadToMessages, applyAutoReadToSummary },
       apply(ctx) {
+        registerLinks(ctx)
         ctx.effect(() => {
           const stopZh = ctx.locale.register(NS, 'zh', STRINGS.zh)
           const stopEn = ctx.locale.register(NS, 'en', STRINGS.en)

@@ -1,3 +1,17 @@
+import {sanitizeFilename as safeTransferName} from './lib/files.js'
+function attachmentRevision(message,account){
+  const h=createHash('sha256').update(JSON.stringify([account.email,account.updatedAt,message.folderName,message.uid,message.uidValidity,message.subject,message.date]))
+  for(const part of message.attachments)h.update(JSON.stringify([part.filename,part.size])).update(part.content)
+  return h.digest('hex')
+}
+import {resources,withTask} from './lib/resources.js'
+import {childFiles} from './lib/backup.js'
+import {storage} from './lib/vault.js'
+import {randomBytes,createHash} from 'node:crypto'
+import {join} from 'node:path'
+import {homedir} from 'node:os'
+import {ask} from './lib/model.js'
+import { registerEnvironment } from './lib/environment.js'
 /**
  * Tongji University school-mail plugin — Host half.
  *
@@ -16,7 +30,7 @@ import {
   listFolders,
   listMessages,
   countUnreadInboxAndJunk,
-  readMessage,
+  readMessage, peekMessage,
   searchMessages,
   summarizeInboxAndJunk,
 } from './lib/mail.js'
@@ -112,6 +126,9 @@ function createClient(signal) {
   return new ImapClient({ host: IMAP_HOST, port: IMAP_PORT, secure: true, timeoutMs: 30_000, signal })
 }
 
+// Share only immutable headers across connections for this host/account.
+const mailCaches = new WeakMap()
+
 async function withMailClient(ctx, signal, callback) {
   const account = await readAccount(ctx)
   if (!account) {
@@ -120,6 +137,9 @@ async function withMailClient(ctx, signal, callback) {
   const client = createClient(signal)
   try {
     await client.connect(account.email, account.password)
+    const accountKey = JSON.stringify([account.email, account.updatedAt])
+    if (mailCaches.get(ctx)?.key !== accountKey) mailCaches.set(ctx, { key: accountKey, headers: new Map() })
+    client.headerCache = mailCaches.get(ctx).headers
     return await callback(client, account)
   } catch (error) {
     throw asMailError(error, '学校邮箱操作失败，请稍后重试。')
@@ -157,15 +177,15 @@ function sendMethodNotAllowed(response, allow) {
   sendJson(response, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '不支持的请求方法。' } }, { allow })
 }
 
-async function readJsonBody(request) {
-  if (Number(request.headers['content-length'] || 0) > MAX_REQUEST_BYTES) {
+async function readJsonBody(request,limit=MAX_REQUEST_BYTES) {
+  if (Number(request.headers['content-length'] || 0) > limit) {
     throw new RequestError(413, 'REQUEST_TOO_LARGE', '请求内容过大。')
   }
   const chunks = []
   let size = 0
   for await (const chunk of request) {
     size += chunk.length
-    if (size > MAX_REQUEST_BYTES) throw new RequestError(413, 'REQUEST_TOO_LARGE', '请求内容过大。')
+    if (size > limit) throw new RequestError(413, 'REQUEST_TOO_LARGE', '请求内容过大。')
     chunks.push(chunk)
   }
   let body
@@ -228,6 +248,28 @@ function errorPayload(error) {
 export function apply(ctx) {
   const cleanupOnUninstall = trackNativeUninstall(ctx, '@local/dsh-school-mail')
 
+  const vaults=new Map()
+  const base=join(process.env.DSH_HOME||join(homedir(),'.dsh'),'school-mail')
+  function vault(email){
+    const id=createHash('sha256').update(email.toLowerCase()).digest('hex')
+    const key='school-mail/offline-'+id
+    if(!vaults.has(id))vaults.set(id,storage(join(base,id+'.bin'),async create=>{
+      const old=await ctx.credentials.readRecord(key)
+      if(old?.payload?.value)return Buffer.from(old.payload.value,'base64')
+      if(!create)throw Error('Missing local key')
+      const bytes=randomBytes(32)
+      await ctx.credentials.modifyRecord(key,async()=>({kind:'grant',payload:{value:bytes.toString('base64')}}))
+      return bytes
+    }))
+    return {db:vaults.get(id),key}
+  }
+  async function forget(){
+    const account=await readAccount(ctx)
+    if(!account)return
+    const {db,key}=vault(account.email)
+    await db.clear()
+    if(await ctx.credentials.readRecord(key))await ctx.credentials.deleteRecord(key)
+  }
   const handler = async (request, response) => {
     try {
       const pathname = new URL(request.url || '/', 'http://localhost').pathname
@@ -235,6 +277,22 @@ export function apply(ctx) {
         if (request.method !== 'GET') return sendMethodNotAllowed(response, 'GET')
         sendJson(response, 200, { ok: true, state: publicState(await readAccount(ctx)) })
         return
+      }
+      if(pathname===API_PREFIX+'/offline'&&request.method==='POST'){
+        const body=await readJsonBody(request,10*1024*1024)
+        const account=await readAccount(ctx)
+        if(!account||account.email!==body.email||account.updatedAt!==body.updatedAt)throw new RequestError(409,'CHANGED','账户已改变，请刷新')
+        const {db}=vault(account.email)
+        if(body.value!==undefined&&(!Array.isArray(body.value)||body.value.length>60))throw new RequestError(400,'INVALID','最多 60 条')
+        const r=body.value===undefined?await db.read():await db.save(body.value,body.revision)
+        if(r.conflict)throw new RequestError(409,'CHANGED','其他窗口已更新，请刷新后重试')
+        return sendJson(response,200,{ok:true,...r})
+      }
+      if(pathname===API_PREFIX+'/digest'&&request.method==='POST'){
+        const {text,confirmed}=await readJsonBody(request)
+        if(confirmed!==true||typeof text!=='string'||text.length>6000)throw new RequestError(400,'INVALID','请确认发送标题')
+        const result=await ask(ctx,'按课程、考试、会议和其他总结邮件标题，标出明确的截止日期，不推测',text,request.signal)
+        return sendJson(response,200,{ok:true,result})
       }
       if (pathname === `${API_PREFIX}/folders`) {
         if (request.method !== 'GET') return sendMethodNotAllowed(response, 'GET')
@@ -273,14 +331,24 @@ export function apply(ctx) {
         sendJson(response, 200, { ok: true, result })
         return
       }
+      if(pathname===API_PREFIX+'/transfer-attachment'){
+        if(request.method!=='POST')return sendMethodNotAllowed(response,'POST')
+        const body=await readJsonBody(request)
+        const index=integerArg(body,'index',true)
+        const {message,account}=await withMailClient(ctx,request.signal,async(client,account)=>({account,message:await peekMessage(client,{folder:stringArg(body,'folder'),uid:integerArg(body,'uid',true)})}))
+        const part=message.attachments[index-1]
+        if(!part||body.revision!==attachmentRevision(message,account))throw new RequestError(409,'CHANGED','邮件或账号已变化，请重新打开邮件')
+        if(part.content.length>12*1024*1024)throw new RequestError(413,'LIMIT','附件大于 12 MB')
+        return sendJson(response,200,{ok:true,name:safeTransferName(part.filename),base64:part.content.toString('base64')})
+      }
       if (pathname === `${API_PREFIX}/read`) {
         if (request.method !== 'POST') return sendMethodNotAllowed(response, 'POST')
         const body = await readJsonBody(request)
-        const message = await withMailClient(ctx, request.signal, client => readMessage(client, {
+        const {message,account} = await withMailClient(ctx, request.signal, async(client,account) => ({account,message:await readMessage(client, {
           folder: stringArg(body, 'folder'),
           uid: integerArg(body, 'uid', true),
           maxBodyChars: integerArg(body, 'maxBodyChars'),
-        }))
+        })}))
         const attachments = message.attachments.map((attachment, index) => ({
           index: index + 1,
           filename: attachment.filename,
@@ -288,7 +356,7 @@ export function apply(ctx) {
           size: attachment.size,
           disposition: attachment.disposition,
         }))
-        sendJson(response, 200, { ok: true, message: { ...message, attachments } })
+        sendJson(response, 200, { ok: true, message: { ...message, attachments,revision:attachmentRevision(message,account) } })
         return
       }
       if (pathname === `${API_PREFIX}/summary`) {
@@ -312,6 +380,7 @@ export function apply(ctx) {
         if (request.method !== 'POST') return sendMethodNotAllowed(response, 'POST')
         const body = await readJsonBody(request)
         const { email, password: supplied } = validateConnectInput(body)
+        resources().clear()
         const existing = await readAccount(ctx)
         let password = supplied
         if (!password && existing && existing.email.toLowerCase() === email.toLowerCase()) password = existing.password
@@ -340,8 +409,11 @@ export function apply(ctx) {
         return
       }
       if (pathname === `${API_PREFIX}/disconnect`) {
+        resources().clear()
         if (request.method !== 'POST') return sendMethodNotAllowed(response, 'POST')
+        await forget()
         await ctx.credentials.deleteRecord(ACCOUNT_KEY)
+        mailCaches.delete(ctx)
         sendJson(response, 200, { ok: true, state: publicState(undefined) })
         return
       }
@@ -362,17 +434,19 @@ export function apply(ctx) {
     }
   }
 
+  registerEnvironment(ctx,undefined,()=>childFiles(base,/^[a-f0-9]{64}\.bin$/))
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: API_PREFIX,
     auth: 'required',
-    handler: (request, response) => handler(request, response),
+    handler: (request, response) => withTask(request,()=>handler(request, response)),
   }), 'school-mail: owner-only settings and mailbox bridge')
 
   ctx.effect(() => async () => {
     if (!cleanupOnUninstall()) return
     // Mail and downloaded attachments are user data; the only plugin-owned
     // persistent state is the mailbox credential record.
+    await forget()
     await ctx.credentials.deleteRecord(ACCOUNT_KEY)
   }, 'school-mail: remove saved mailbox credentials on native uninstall')
 }
