@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-school-mail",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "private": true,
   "description": "Connect a Tongji University school mailbox over IMAP for the DSH sidebar: browse, search, and read messages (automatically marking opened messages as read). No model-facing mail tools are registered.",
   "type": "module",
